@@ -658,11 +658,12 @@ function provSheet(pid){
   layer.innerHTML='<div class="sheet-bg"><div class="sheet" role="dialog" aria-modal="true" aria-label="'+esc(p.nombre)+'"><div class="row"><span class="badge">'+esc(ini(p.nombre))+'</span><div style="display:flex;flex-direction:column;gap:2px"><b class="h-font" style="font-size:20px">'+esc(p.nombre)+'</b><span class="sub">'+prodsOf(pid).length+' productos'+(l?' · último conteo '+esc(fFecha(l.fecha,true)):'')+(iv?' · cada ~'+iv+' días':'')+'</span></div></div>'+
   (b?'<a class="btn pri full" href="#/conteo/'+b.id+'">Continuar conteo ('+esc(fFecha(b.fecha))+')</a>':'<button type="button" class="btn pri full" id="st">Empezar conteo de hoy</button>')+
   (l?'<a class="btn sec full" href="#/conteo/'+l.id+'">Ver o corregir cuánto hay</a><a class="btn sec full" href="#/resumen/'+l.id+'">Ver último pedido</a>':'')+
-  '<div class="row"><a class="btn sec" style="flex:1" href="#/editar/'+pid+'">'+ICON.edit+'Editar</a><a class="btn sec" style="flex:1" href="#/historial?prov='+pid+'" id="hp">'+ICON.clock+'Historial</a></div>'+
+  '<button type="button" class="btn sec full" id="ap2">+ Agregar producto</button><div class="row"><a class="btn sec" style="flex:1" href="#/editar/'+pid+'">'+ICON.edit+'Editar</a><a class="btn sec" style="flex:1" href="#/historial?prov='+pid+'" id="hp">'+ICON.clock+'Historial</a></div>'+
   '<button type="button" class="btn sec full" id="xp">Descargar Excel de '+esc(p.nombre)+'</button></div></div>';
   layer.querySelector('.sheet-bg').onclick=function(e){if(e.target===this)layer.innerHTML='';};
   var st=document.getElementById('st');if(st)st.onclick=function(){st.disabled=true;startConteo(pid);};
   document.getElementById('xp').onclick=function(){exportSheet(pid);};
+  document.getElementById('ap2').onclick=function(){editProducto(null,function(){provSheet(pid);},pid);};
   document.getElementById('hp').onclick=function(e){e.preventDefault();S.histTab='fecha';S.histProv=pid;layer.innerHTML='';go('#/historial');};
 }
 async function startConteo(pid){
@@ -730,7 +731,7 @@ async function viewConteo(cid){
   var chips='<button type="button" class="chip" data-cat="__all">Todas '+list.length+'</button>'+cats.map(function(k){return '<button type="button" class="chip" data-cat="'+esc(k||'')+'">'+esc(catName(k))+' '+list.filter(function(x){return (x.categoria||null)===k;}).length+'</button>';}).join('');
   app.innerHTML='<header class="top white"><div class="row"><a class="icon-btn" href="#/" aria-label="Volver">'+ICON.back+'</a><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:1px"><h1 class="title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Conteo · '+esc(p.nombre)+'</h1><span class="sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(fLarga(c.fecha))+' · '+esc(c.creado_por_nombre||'')+'</span></div><span style="display:flex;flex-direction:column;align-items:flex-end;gap:1px"><span id="cnt" style="font-size:14px;font-weight:600;color:var(--g);white-space:nowrap"></span><span class="saving" id="sv" aria-live="polite" style="min-width:0"></span></span><a class="icon-btn soft" href="#/buscar/'+cid+'" aria-label="Buscar o agregar producto">'+ICON.search+'</a></div>'+
   '<div class="progress"><div id="pg"></div></div><div class="chips" id="chips">'+chips+'</div></header>'+
-  '<main class="main" style="padding-top:12px;gap:10px" id="cards">'+(editando?'<div class="notice">'+ICON.info+'<span>Este conteo ya está '+(c.estado==='aprobado'?'aprobado':'en revisión')+'. Podés corregir lo que haya o lo que se pide; cada cambio queda en el registro.</span></div>':'')+(list.length?'':'<div class="card empty">Este proveedor no tiene productos. <a href="#/editar/'+p.id+'">Agrega productos</a> o usa la lupa para un extra.</div>')+list.map(card).join('')+extras.map(extraCard).join('')+'</main>'+
+  '<main class="main" style="padding-top:12px;gap:10px" id="cards">'+(editando?'<div class="notice">'+ICON.info+'<span>Este conteo ya está '+(c.estado==='aprobado'?'aprobado':'en revisión')+'. Podés corregir lo que haya o lo que se pide; cada cambio queda en el registro.</span></div>':'')+(list.length?'':'<div class="card empty">Este proveedor no tiene productos. <a href="#/editar/'+p.id+'">Agrega productos</a> o usa la lupa para un extra.</div>')+list.map(card).join('')+extras.map(extraCard).join('')+'<button type="button" class="btn soft full" id="addp">+ Agregar producto a '+esc(p.nombre)+'</button></main>'+
   (editando?'<div class="bar"><a class="btn sec" href="#/">Inicio</a><a class="btn pri" style="flex:1" href="#/revision/'+cid+'">Listo</a></div>':'<div class="bar"><a class="btn sec" href="#/">Pausar</a><a class="btn pri" style="flex:1" href="#/resumen/'+cid+'">Terminar y revisar</a></div>');
   function progress(){
     var n=list.filter(function(x){return isDone(items[x.id]);}).length;
@@ -776,6 +777,13 @@ async function viewConteo(cid){
     progress();
   }
   var cards=document.getElementById('cards');
+  document.getElementById('addp').onclick=function(){editProducto(null,function(x,otro){
+    if(otro)return; // lo agregaron a otro proveedor: no sale en este conteo
+    list.push(x);var tmp=document.createElement('div');tmp.innerHTML=card(x);var el=tmp.firstChild;
+    var first=cards.querySelector('[data-extra]')||document.getElementById('addp');cards.insertBefore(el,first);
+    var emp=cards.querySelector('.card.empty');if(emp)emp.remove();
+    progress();setCat('__all');el.scrollIntoView({block:'center'});el.classList.add('flash');
+  },c.proveedor_id);};
   cards.addEventListener('input',function(e){
     var f=e.target.getAttribute('data-f');if(!f)return;
     var pidx=e.target.closest('[data-id]').getAttribute('data-id');
@@ -1080,25 +1088,33 @@ function viewEditar(pid){
     p.activo=false;toast(p.nombre+' eliminado','Deshacer',async function(){await sb.from('despensy_proveedores').update({activo:true}).eq('id',pid);p.activo=true;viewHome();});go('#/');
   };
 }
-function editProducto(id,done){ // nombre, categoría, unidad y proveedor de un producto
-  var x=S.prods.filter(function(y){return y.id===id;})[0];if(!x)return;
+function editProducto(id,done,provNuevo){ // edita un producto; con id=null y provNuevo crea uno nuevo
+  var nuevo=!id,x=nuevo?{nombre:'',categoria:null,unidad_compra:null,proveedor_id:provNuevo}:S.prods.filter(function(y){return y.id===id;})[0];if(!x)return;
   var cats=sortCats(S.prods.map(function(y){return y.categoria||null;}).concat(CATS).filter(function(v,i,a){return v&&a.indexOf(v)===i;}));
   var provs=S.provs.filter(function(p){return p.activo||p.id===x.proveedor_id;}).sort(function(a,b){return a.nombre.localeCompare(b.nombre);});
-  layer.innerHTML='<div class="sheet-bg"><form class="sheet" id="epf" role="dialog" aria-modal="true" aria-labelledby="ept"><h2 id="ept" class="title" style="font-size:20px">Editar producto</h2>'+
-  '<label class="field"><span>Nombre</span><input class="inp" name="n" value="'+esc(cap(x.nombre))+'" required autocomplete="off"></label>'+
+  layer.innerHTML='<div class="sheet-bg"><form class="sheet" id="epf" role="dialog" aria-modal="true" aria-labelledby="ept"><h2 id="ept" class="title" style="font-size:20px">'+(nuevo?'Agregar producto':'Editar producto')+'</h2>'+
+  '<label class="field"><span>Nombre</span><input class="inp" name="n" value="'+esc(x.nombre?cap(x.nombre):'')+'" placeholder="Nombre del producto" required autocomplete="off"></label>'+
   '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px"><label class="field"><span>Categoría</span><select class="inp" name="c"><option value="">Sin categoría</option>'+cats.map(function(k){return '<option value="'+esc(k)+'"'+(k===x.categoria?' selected':'')+'>'+esc(catName(k))+'</option>';}).join('')+'</select></label>'+
   '<label class="field"><span>Unidad de compra</span><input class="inp" name="u" value="'+esc(x.unidad_compra||'')+'" placeholder="ej. CJ 1/12 UD" autocomplete="off"></label></div>'+
   '<label class="field"><span>Proveedor</span><select class="inp" name="p">'+provs.map(function(p){return '<option value="'+p.id+'"'+(p.id===x.proveedor_id?' selected':'')+'>'+esc(p.nombre)+'</option>';}).join('')+'</select></label>'+
-  '<span class="sub" style="font-size:12px">Los conteos anteriores conservan lo que se anotó.</span>'+
-  '<button type="submit" class="btn pri full">Guardar</button><button type="button" class="btn sec full" id="epc">Cancelar</button></form></div>';
+  (nuevo?'':'<span class="sub" style="font-size:12px">Los conteos anteriores conservan lo que se anotó.</span>')+
+  '<button type="submit" class="btn pri full">'+(nuevo?'Agregar':'Guardar')+'</button><button type="button" class="btn sec full" id="epc">Cancelar</button></form></div>';
   layer.querySelector('.sheet-bg').onclick=function(e){if(e.target===this)layer.innerHTML='';};
   document.getElementById('epc').onclick=function(){layer.innerHTML='';};
+  if(nuevo)setTimeout(function(){var i=layer.querySelector('[name=n]');if(i)i.focus();},50);
   document.getElementById('epf').onsubmit=async function(e){
     e.preventDefault();var f=e.target,n=f.n.value.trim();if(!n)return f.n.focus();
     var patch={nombre:n,categoria:f.c.value||null,unidad_compra:f.u.value.trim()||null,proveedor_id:f.p.value};
     if(S.prods.some(function(y){return y.id!==x.id&&y.activo&&y.proveedor_id===patch.proveedor_id&&norm(y.nombre)===norm(n);}))return toast('Ese producto ya está en ese proveedor');
     var movido=patch.proveedor_id!==x.proveedor_id;
     f.querySelector('[type=submit]').disabled=true;
+    if(nuevo){
+      var np=Object.assign({id:uid(),activo:true,orden:S.prods.filter(function(y){return y.proveedor_id===patch.proveedor_id;}).length},patch);
+      var ri=await sb.from('despensy_productos').insert(np);
+      if(ri.error){f.querySelector('[type=submit]').disabled=false;return fail(ri.error);}
+      S.prods.push(np);layer.innerHTML='';toast(cap(n)+' agregado a '+prov(np.proveedor_id).nombre);
+      if(done)done(np,movido);return;
+    }
     var r=await sb.from('despensy_productos').update(patch).eq('id',x.id);
     if(r.error){f.querySelector('[type=submit]').disabled=false;return fail(r.error);}
     Object.assign(x,patch);layer.innerHTML='';
