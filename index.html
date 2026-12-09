@@ -1161,10 +1161,26 @@ function exportSheet(pid){
       var wb=DespensyExcel.build(XLSX,orden,S.prods,cs,items);
       var out=XLSX.write(wb,{type:'array',bookType:'xlsx'});
       var name='Inventario_'+String(S.me.restaurant_name||'Despensy').replace(/[^\w\u00C0-\u017F]+/g,'_')+(pv.value?'_'+prov(pv.value).nombre.replace(/[^\w\u00C0-\u017F]+/g,'_'):'')+'_'+today()+'.xlsx';
-      var url=URL.createObjectURL(new Blob([out],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
-      var a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();
-      setTimeout(function(){URL.revokeObjectURL(url);},4000);
-      layer.innerHTML='';toast('Excel descargado: '+provs.length+(provs.length===1?' proveedor':' proveedores'));
+      var tipo='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',blob=new Blob([out],{type:tipo});
+      var ios=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+      var file=null;try{file=new File([blob],name,{type:tipo});}catch(e){}
+      var puedeCompartir=file&&navigator.canShare&&navigator.canShare({files:[file]});
+      var resumen=provs.length+(provs.length===1?' proveedor':' proveedores');
+      if(ios&&puedeCompartir){
+        // En iPad/iPhone (sobre todo con la app instalada) la descarga directa no funciona: se guarda con el menú Compartir.
+        // Compartir necesita un toque nuevo, por eso se pide en un segundo botón.
+        msg.textContent='Listo: '+resumen+'. Tocá el botón y elegí “Guardar en Archivos”.';
+        b.disabled=false;b.textContent='Guardar Excel';
+        b.onclick=function(){navigator.share({files:[file],title:name}).then(function(){layer.innerHTML='';toast('Excel listo');}).catch(function(e){if(e&&e.name!=='AbortError')fail(e);});};
+        return;
+      }
+      var url=URL.createObjectURL(blob);
+      var a=document.createElement('a');a.href=url;a.download=name;a.rel='noopener';document.body.appendChild(a);a.click();
+      setTimeout(function(){a.remove();URL.revokeObjectURL(url);},60000);
+      if(ios){ // sin Compartir: dejar un enlace para abrirlo
+        msg.innerHTML='Si no se descargó, <a href="'+url+'" download="'+esc(name)+'" target="_blank" style="font-weight:600">tocá aquí para abrirlo</a>.';b.disabled=false;return;
+      }
+      layer.innerHTML='';toast('Excel descargado: '+resumen);
     }catch(e){b.disabled=false;msg.textContent='';fail(e);}
   };
 }
