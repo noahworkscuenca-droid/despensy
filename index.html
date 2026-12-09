@@ -514,9 +514,11 @@ async function loadBase(){
   var a=await Promise.all([
     fetchAll(function(){return sb.from('despensy_proveedores').select('*').order('nombre');}),
     fetchAll(function(){return sb.from('despensy_productos').select('*').order('orden');}),
-    fetchAll(function(){return sb.from('despensy_conteos').select('id,proveedor_id,fecha,estado,origen,creado_por_nombre,aprobado_por_nombre,aprobado_at,updated_at,created_at').order('fecha',{ascending:false}).order('created_at',{ascending:false});})
+    fetchAll(function(){return sb.from('despensy_conteos').select('id,proveedor_id,fecha,estado,origen,creado_por_nombre,aprobado_por_nombre,aprobado_at,updated_at,created_at').order('fecha',{ascending:false}).order('created_at',{ascending:false});}),
+    fetchAll(function(){return sb.from('invoices').select('supplier_id,invoice_date').gte('invoice_date',new Date(Date.now()-60*864e5).toISOString().slice(0,10));}).catch(function(){return [];})
   ]);
   S.provs=a[0];S.prods=a[1];S.conteos=a[2];
+  S.facturas={};(a[3]||[]).forEach(function(f){if(f.supplier_id&&f.invoice_date<=today()&&(!S.facturas[f.supplier_id]||f.invoice_date>S.facturas[f.supplier_id]))S.facturas[f.supplier_id]=f.invoice_date;});
 }
 function prov(id){return S.provs.filter(function(p){return p.id===id;})[0];}
 function prodsOf(pid,all){return S.prods.filter(function(x){return x.proveedor_id===pid&&(all||x.activo);});}
@@ -530,7 +532,10 @@ function intervalo(pid){ // días típicos entre conteos (mediana de los último
   var g=[];for(var i=0;i<Math.min(f.length-1,6);i++)g.push(daysSince(f[i+1])-daysSince(f[i]));
   g.sort(function(a,b){return a-b;});return Math.max(1,g[Math.floor(g.length/2)]);
 }
-function isActive(p){var l=lastConteo(p.id);return (l&&daysSince(l.fecha)<=60)||!!borradorOf(p.id);}
+function isActive(p){ // contado hace poco, con conteo abierto, con facturas en Ticksy en los últimos 60 días o recién creado
+  var l=lastConteo(p.id);
+  return (l&&daysSince(l.fecha)<=60)||!!borradorOf(p.id)||!!(p.supplier_id&&S.facturas&&S.facturas[p.supplier_id])||(!l&&p.created_at&&daysSince(p.created_at.slice(0,10))<=60);
+}
 async function addLog(conteoId,accion){
   var r=await sb.from('despensy_cambios').insert({conteo_id:conteoId,autor_nombre:S.me.name,accion:accion});
   if(r.error)console.error(r.error);
@@ -652,7 +657,7 @@ function provSheet(pid){
   var p=prov(pid),l=lastConteo(pid),b=borradorOf(pid),iv=intervalo(pid);
   layer.innerHTML='<div class="sheet-bg"><div class="sheet" role="dialog" aria-modal="true" aria-label="'+esc(p.nombre)+'"><div class="row"><span class="badge">'+esc(ini(p.nombre))+'</span><div style="display:flex;flex-direction:column;gap:2px"><b class="h-font" style="font-size:20px">'+esc(p.nombre)+'</b><span class="sub">'+prodsOf(pid).length+' productos'+(l?' · último conteo '+esc(fFecha(l.fecha,true)):'')+(iv?' · cada ~'+iv+' días':'')+'</span></div></div>'+
   (b?'<a class="btn pri full" href="#/conteo/'+b.id+'">Continuar conteo ('+esc(fFecha(b.fecha))+')</a>':'<button type="button" class="btn pri full" id="st">Empezar conteo de hoy</button>')+
-  (l?'<a class="btn sec full" href="#/resumen/'+l.id+'">Ver último conteo</a>':'')+
+  (l?'<a class="btn sec full" href="#/conteo/'+l.id+'">Ver o corregir cuánto hay</a><a class="btn sec full" href="#/resumen/'+l.id+'">Ver último pedido</a>':'')+
   '<div class="row"><a class="btn sec" style="flex:1" href="#/editar/'+pid+'">'+ICON.edit+'Editar</a><a class="btn sec" style="flex:1" href="#/historial?prov='+pid+'" id="hp">'+ICON.clock+'Historial</a></div>'+
   '<button type="button" class="btn sec full" id="xp">Descargar Excel de '+esc(p.nombre)+'</button></div></div>';
   layer.querySelector('.sheet-bg').onclick=function(e){if(e.target===this)layer.innerHTML='';};
@@ -701,7 +706,7 @@ function unidadSugerida(prev,k){
 async function viewConteo(cid){
   app.innerHTML='<div class="spin" role="status" aria-label="Cargando conteo"></div>';
   var d=await loadConteo(cid),c=d.c,p=prov(c.proveedor_id);
-  if(c.estado!=='borrador')return go('#/'+(c.estado==='revision'?'revision':'resumen')+'/'+cid);
+  var editando=c.estado!=='borrador'; // conteo ya enviado o aprobado: se puede corregir y queda en el registro
   var prev=await loadPrevios(c.proveedor_id,cid,c.fecha);
   var items={};d.items.forEach(function(it){if(it.producto_id)items[it.producto_id]=it;});
   var extras=d.items.filter(function(it){return !it.producto_id;});
@@ -713,6 +718,7 @@ async function viewConteo(cid){
     var hayOn=it.hay_cant!=null,pedOn=it.pedir_cant!=null;
     return '<article class="item'+(isDone(it)?' done':'')+'" id="it-'+x.id+'" data-id="'+x.id+'" data-cat="'+esc(x.categoria||'')+'">'+
     '<div class="meta"><h3>'+esc(cap(x.nombre))+'</h3><span class="sub" style="white-space:nowrap;font-size:12px">'+esc(x.unidad_compra||'')+'</span></div>'+
+    ((it.hay_texto&&it.hay_cant==null)||(it.pedir_texto&&it.pedir_cant==null)?'<span class="sub" style="font-size:12px">Anotado: '+esc([it.hay_texto&&it.hay_cant==null?'hay '+it.hay_texto:'',it.pedir_texto&&it.pedir_cant==null?'pedir '+it.pedir_texto:''].filter(Boolean).join(' · '))+'</span>':'')+
     '<span class="sub" style="font-size:12px">'+(pv?'Última vez ('+esc(fFecha(pv.fecha))+'): '+esc(pv.suficiente&&pv.pedir_cant==null&&!pv.pedir_texto?'suficiente':[valor(pv,'hay')?'hay '+valor(pv,'hay'):'',valor(pv,'pedir')?(/^sufi/i.test(valor(pv,'pedir'))?'suficiente':'pedir '+valor(pv,'pedir')):''].filter(Boolean).join(' · ')):'Sin conteos anteriores')+'</span>'+
     '<div class="boxes"><label class="box h'+(hayOn?' on':'')+'"><span class="k">Hay</span><span class="v"><input class="n" data-f="hay_cant" inputmode="decimal" aria-label="Cantidad que hay de '+esc(x.nombre)+'" placeholder="0" value="'+esc(fN(it.hay_cant))+'"><input class="u" data-f="hay_unidad" aria-label="Unidad" placeholder="'+esc(uh||'unid.')+'" value="'+esc(it.hay_unidad||'')+'"></span></label>'+
     '<label class="box p'+(pedOn?' on':'')+'"><span class="k">Pedir</span><span class="v"><input class="n" data-f="pedir_cant" inputmode="decimal" aria-label="Cantidad a pedir de '+esc(x.nombre)+'" placeholder="0" value="'+esc(fN(it.pedir_cant))+'"><input class="u" data-f="pedir_unidad" aria-label="Unidad" placeholder="'+esc(up||'unid.')+'" value="'+esc(it.pedir_unidad||'')+'"></span></label>'+
@@ -724,8 +730,8 @@ async function viewConteo(cid){
   var chips='<button type="button" class="chip" data-cat="__all">Todas '+list.length+'</button>'+cats.map(function(k){return '<button type="button" class="chip" data-cat="'+esc(k||'')+'">'+esc(catName(k))+' '+list.filter(function(x){return (x.categoria||null)===k;}).length+'</button>';}).join('');
   app.innerHTML='<header class="top white"><div class="row"><a class="icon-btn" href="#/" aria-label="Volver">'+ICON.back+'</a><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:1px"><h1 class="title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Conteo · '+esc(p.nombre)+'</h1><span class="sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(fLarga(c.fecha))+' · '+esc(c.creado_por_nombre||'')+'</span></div><span style="display:flex;flex-direction:column;align-items:flex-end;gap:1px"><span id="cnt" style="font-size:14px;font-weight:600;color:var(--g);white-space:nowrap"></span><span class="saving" id="sv" aria-live="polite" style="min-width:0"></span></span><a class="icon-btn soft" href="#/buscar/'+cid+'" aria-label="Buscar o agregar producto">'+ICON.search+'</a></div>'+
   '<div class="progress"><div id="pg"></div></div><div class="chips" id="chips">'+chips+'</div></header>'+
-  '<main class="main" style="padding-top:12px;gap:10px" id="cards">'+(list.length?'':'<div class="card empty">Este proveedor no tiene productos. <a href="#/editar/'+p.id+'">Agrega productos</a> o usa la lupa para un extra.</div>')+list.map(card).join('')+extras.map(extraCard).join('')+'</main>'+
-  '<div class="bar"><a class="btn sec" href="#/">Pausar</a><a class="btn pri" style="flex:1" href="#/resumen/'+cid+'">Terminar y revisar</a></div>';
+  '<main class="main" style="padding-top:12px;gap:10px" id="cards">'+(editando?'<div class="notice">'+ICON.info+'<span>Este conteo ya está '+(c.estado==='aprobado'?'aprobado':'en revisión')+'. Podés corregir lo que haya o lo que se pide; cada cambio queda en el registro.</span></div>':'')+(list.length?'':'<div class="card empty">Este proveedor no tiene productos. <a href="#/editar/'+p.id+'">Agrega productos</a> o usa la lupa para un extra.</div>')+list.map(card).join('')+extras.map(extraCard).join('')+'</main>'+
+  (editando?'<div class="bar"><a class="btn sec" href="#/">Inicio</a><a class="btn pri" style="flex:1" href="#/revision/'+cid+'">Listo</a></div>':'<div class="bar"><a class="btn sec" href="#/">Pausar</a><a class="btn pri" style="flex:1" href="#/resumen/'+cid+'">Terminar y revisar</a></div>');
   function progress(){
     var n=list.filter(function(x){return isDone(items[x.id]);}).length;
     document.getElementById('cnt').textContent=n+' / '+list.length;
@@ -751,6 +757,14 @@ async function viewConteo(cid){
     pending--;
     if(r.error){status('Sin guardar');return fail(r.error);}
     it.id=r.data.id;if(!pending)status('Guardado');
+    if(editando)logFix(pidx);
+  }
+  var antes={},logTs={};
+  Object.keys(items).forEach(function(k){antes[k]=resumenItem(items[k]);});
+  function resumenItem(it){it=it||{};return [valor(it,'hay')?'hay '+valor(it,'hay'):'',it.suficiente?'suficiente':valor(it,'pedir')?'pedir '+valor(it,'pedir'):''].filter(Boolean).join(', ')||'—';}
+  function logFix(pidx){
+    clearTimeout(logTs[pidx]);
+    logTs[pidx]=setTimeout(function(){delete logTs[pidx];var now=resumenItem(items[pidx]),old=antes[pidx]||'—';if(now===old)return;var x=S.prods.filter(function(y){return y.id===pidx;})[0];antes[pidx]=now;addLog(cid,'corrigió '+(x?cap(x.nombre):'un producto')+': '+old+' → '+now);},1500);
   }
   function schedule(pidx){clearTimeout(timers[pidx]);timers[pidx]=setTimeout(function(){delete timers[pidx];save(pidx);},500);}
   function refresh(pidx){
@@ -787,7 +801,7 @@ async function viewConteo(cid){
   // al volver de la lupa, resalta el producto
   var focus=SS.get('dsp-focus');
   if(focus){SS.del('dsp-focus');setCat('__all');var el=document.getElementById('it-'+focus);if(el){el.scrollIntoView({block:'center'});el.classList.add('flash');var inp=el.querySelector('input');setTimeout(function(){inp.focus();},300);}}
-  cleanup=function(){Object.keys(timers).forEach(function(k){clearTimeout(timers[k]);save(k);});};
+  cleanup=function(){Object.keys(timers).forEach(function(k){clearTimeout(timers[k]);save(k);});Object.keys(logTs).forEach(function(k){clearTimeout(logTs[k]);var now=resumenItem(items[k]),old=antes[k]||'—';if(now!==old){var x=S.prods.filter(function(y){return y.id===k;})[0];addLog(cid,'corrigió '+(x?cap(x.nombre):'un producto')+': '+old+' → '+now);}});};
 }
 
 /* ---------- 3. lupa ---------- */
@@ -868,7 +882,7 @@ async function viewResumen(cid){
   (sin.length?'<div class="notice">'+ICON.info+'<span>'+sin.length+' productos quedaron sin anotar. <a href="#/conteo/'+cid+'" style="font-weight:600">Revisarlos</a></span></div>':'')+
   (ro&&suf.length?'<details class="card" style="padding:12px 14px"><summary style="font-weight:600;font-size:14px;cursor:pointer">Suficiente ('+suf.length+')</summary><p class="sub" style="margin:8px 0 0;line-height:1.6">'+suf.map(function(it){return esc(it.nombre);}).join(' · ')+'</p></details>':'')+
   '</main><div class="bar" style="flex-direction:column;gap:8px">'+
-  (c.estado==='borrador'?'<button type="button" class="btn pri full" id="send">Guardar y mandar a revisión</button>':c.estado==='revision'?'<a class="btn pri full" href="#/revision/'+cid+'">Abrir revisión</a>':'')+
+  (c.estado==='borrador'?'<button type="button" class="btn pri full" id="send">Guardar y mandar a revisión</button>':'<div class="row">'+(c.estado==='revision'?'<a class="btn pri" style="flex:1" href="#/revision/'+cid+'">Abrir revisión</a>':'')+'<a class="btn sec" style="flex:1" href="#/conteo/'+cid+'">Corregir conteo</a></div>')+
   '<div class="row"><button type="button" class="btn sec" style="flex:1" id="cp">Copiar lista</button><button type="button" class="btn sec" style="flex:1" id="wa">Enviar por WhatsApp</button></div></div>';
   document.getElementById('cp').onclick=function(){copyText(pedidoTexto(p,c,items)).then(function(){toast('Lista copiada');});};
   document.getElementById('wa').onclick=async function(){
@@ -912,7 +926,7 @@ async function viewRevision(cid){
   (ro?'':'<a href="#/buscar/'+cid+'" class="li" style="justify-content:center;color:var(--g);font-weight:600;font-size:14px;text-decoration:none">'+ICON.search+'Buscar y agregar producto</a>')+'</div>'+
   (ro?'<div class="notice">Aprobado por '+esc(c.aprobado_por_nombre||'—')+(c.aprobado_at?' el '+esc(fFecha(c.aprobado_at.slice(0,10),true)):'')+'.</div>':'')+
   '<section style="display:flex;flex-direction:column;gap:6px"><h2 class="lbl">Cambios</h2><div class="card" style="padding:10px 14px;display:flex;flex-direction:column;gap:8px;font-size:13px" id="lg">'+(log.length?log.map(function(l){var t=new Date(l.created_at);return '<div class="row" style="align-items:baseline;gap:10px"><b style="white-space:nowrap">'+esc(l.autor_nombre||'—')+'</b><span style="flex:1;color:var(--ink2)">'+esc(l.accion)+'</span><span class="sub" style="white-space:nowrap;font-size:12px">'+esc(fFecha(l.created_at.slice(0,10)))+' '+t.toTimeString().slice(0,5)+'</span></div>';}).join(''):'<span class="sub">Sin cambios todavía.</span>')+'</div></section></main>'+
-  '<div class="bar"><button type="button" class="btn sec" id="sh">Compartir</button>'+(ro?'<button type="button" class="btn sec" style="flex:1" id="cp">Copiar lista</button>'+(S.me.role==='admin'?'<button type="button" class="btn sec" id="re">Reabrir</button>':''):'<button type="button" class="btn pri" style="flex:1" id="ap">Aprobar pedido</button>')+'</div>';
+  (ro?'<div class="bar" style="flex-direction:column;gap:8px"><div class="row"><a class="btn sec" style="flex:1" href="#/conteo/'+cid+'">Corregir</a><button type="button" class="btn sec" style="flex:1" id="re">Reabrir</button></div><div class="row"><button type="button" class="btn sec" style="flex:1" id="sh">Compartir</button><button type="button" class="btn sec" style="flex:1" id="cp">Copiar lista</button></div></div>':'<div class="bar"><button type="button" class="btn sec" id="sh">Compartir</button><a class="btn sec" href="#/conteo/'+cid+'">Corregir</a><button type="button" class="btn pri" style="flex:1" id="ap">Aprobar pedido</button></div>');
   document.getElementById('sh').onclick=function(){var url=location.href;if(navigator.share)navigator.share({title:'Pedido '+p.nombre,text:'Revisa el pedido de '+p.nombre+' en Despensy',url:url}).catch(function(){});else copyText(url).then(function(){toast('Enlace copiado');});};
   var cp=document.getElementById('cp');if(cp)cp.onclick=function(){copyText(pedidoTexto(p,c,d.items)).then(function(){toast('Lista copiada');});};
   var re=document.getElementById('re');if(re)re.onclick=async function(){var r=await sb.from('despensy_conteos').update({estado:'revision',aprobado_por:null,aprobado_por_nombre:null,aprobado_at:null}).eq('id',cid);if(r.error)return fail(r.error);await addLog(cid,'reabrió el pedido');setEstado(cid,'revision');viewRevision(cid);};
@@ -947,7 +961,7 @@ async function viewRevision(cid){
     saveItem(it,{pedir_cant:v});queueLog(it);
   });
   document.getElementById('ap').onclick=async function(){
-    var ok=await confirmBox('¿Aprobar el pedido?','Queda listo para enviar al proveedor. Después solo un administrador puede reabrirlo.','Aprobar');if(!ok)return;
+    var ok=await confirmBox('¿Aprobar el pedido?','Queda listo para enviar al proveedor. Igual se puede corregir o reabrir después.','Aprobar');if(!ok)return;
     var r=await sb.from('despensy_conteos').update({estado:'aprobado',aprobado_por:(await sb.auth.getUser()).data.user.id,aprobado_por_nombre:S.me.name,aprobado_at:new Date().toISOString()}).eq('id',cid);
     if(r.error)return fail(r.error);
     await addLog(cid,'aprobó el pedido');setEstado(cid,'aprobado');toast('Pedido aprobado');viewRevision(cid);
