@@ -698,7 +698,7 @@ async function loadSugerencias(){
   if(r.error){S.sug=[];return;}
   var d=await sb.from('despensy_sugerencias_descartadas').select('proveedor_id,nombre_norm');
   var desc={};(d.data||[]).forEach(function(x){desc[x.proveedor_id+'|'+x.nombre_norm]=1;});
-  var porSup={};S.provs.forEach(function(p){if(p.supplier_id&&p.activo)porSup[p.supplier_id]=p;});
+  var porSup={};S.provs.forEach(function(p){if(p.activo)supIds(p).forEach(function(id){porSup[id]=p;});});
   var vistos={},out=[];
   (r.data||[]).forEach(function(it){
     var inv=it.invoices||{},p=porSup[inv.supplier_id];if(!p)return;
@@ -757,9 +757,10 @@ function intervalo(pid){ // días típicos entre conteos (mediana de los último
   var g=[];for(var i=0;i<Math.min(f.length-1,6);i++)g.push(daysSince(f[i+1])-daysSince(f[i]));
   g.sort(function(a,b){return a-b;});return Math.max(1,g[Math.floor(g.length/2)]);
 }
+function supIds(p){return (p.supplier_id?[p.supplier_id]:[]).concat(p.supplier_ids||[]);} // todos los nombres de Ticksy de este proveedor
 function isActive(p){ // contado hace poco, con conteo abierto, con facturas en Ticksy en los últimos 60 días o recién creado
   var l=lastConteo(p.id);
-  return (l&&daysSince(l.fecha)<=60)||!!borradorOf(p.id)||!!(p.supplier_id&&S.facturas&&S.facturas[p.supplier_id])||(!l&&p.created_at&&daysSince(p.created_at.slice(0,10))<=60);
+  return (l&&daysSince(l.fecha)<=60)||!!borradorOf(p.id)||!!(S.facturas&&supIds(p).some(function(id){return S.facturas[id];}))||(!l&&p.created_at&&daysSince(p.created_at.slice(0,10))<=60);
 }
 async function addLog(conteoId,accion){
   var r=await sb.from('despensy_cambios').insert({conteo_id:conteoId,autor_nombre:S.me.name,accion:accion});
@@ -1529,7 +1530,9 @@ function viewEditar(pid){
     if(!n){document.getElementById('pn').focus();return toast('Escribe el nombre');}
     if(nuevo){
       var np={id:uid(),nombre:n,frecuencia:f,activo:true};
-      var sup=await sb.from('suppliers').select('id,name').eq('restaurant_id',S.me.restaurant_id);
+      var sup=await sb.from('suppliers').select('id,name,aliases');
+      var dup=provParecidos(n,sup.data||[]);
+      if(dup.length){var eleccion=await elegirDuplicado(n,dup);if(eleccion==='cancel')return;if(eleccion){if(!eleccion.activo){await sb.from('despensy_proveedores').update({activo:true}).eq('id',eleccion.id);eleccion.activo=true;}toast('Usando '+eleccion.nombre);return go('#/editar/'+eleccion.id);}}
       if(sup.data){var m=matchSupplier(n,sup.data);if(m)np.supplier_id=m;}
       var r=await sb.from('despensy_proveedores').insert(np);if(r.error)return fail(r.error);
       S.provs.push(np);toast('Proveedor creado');go('#/editar/'+np.id);
@@ -1602,6 +1605,34 @@ function editProducto(id,done,provNuevo,nombreInicial){ // edita un producto; co
     toast(movido?cap(n)+' pasó a '+prov(patch.proveedor_id).nombre:'Producto guardado');
     if(done)done(x,movido);
   };
+}
+var PROV_STOP=['distribuidora','distribuidor','sociedad','anonima','corporacion','grupo','costa','rica','comercial','servicios','limitada','compania','proveedor','de','del','la','el','los','las','sa','srl','s','a','y'];
+function provTokens(t){return norm(t).replace(/[^a-z0-9ñ ]/g,' ').split(/\s+/).filter(function(w){return w.length>=4&&PROV_STOP.indexOf(w)<0;});}
+function parecido(a,b){ // mismos nombres escritos distinto: "Champiñon"/"Champiñón", "Tico Infusion"/"Biofusión (Tico Infusión)", "Carniceria"/"Carnicería"
+  var x=norm(a).replace(/[^a-z0-9ñ]/g,''),y=norm(b).replace(/[^a-z0-9ñ]/g,'');if(!x||!y)return false;
+  if(x===y||(x.length>=4&&y.indexOf(x)>=0)||(y.length>=4&&x.indexOf(y)>=0))return true;
+  var ta=provTokens(a),tb=provTokens(b);if(ta.some(function(w){return tb.indexOf(w)>=0;}))return true;
+  var m=x.length,n=y.length;if(Math.abs(m-n)>3||Math.min(m,n)<5)return false;
+  var d=[];for(var i=0;i<=m;i++){d[i]=[i];}for(var j=1;j<=n;j++)d[0][j]=j;
+  for(i=1;i<=m;i++)for(j=1;j<=n;j++)d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(x[i-1]===y[j-1]?0:1));
+  return d[m][n]<=Math.max(1,Math.floor(Math.max(m,n)*0.2));
+}
+function provParecidos(nombre,suppliers){ // proveedores de Despensy que podrían ser el mismo (por nombre, o por un nombre o alias de Ticksy enlazado)
+  return S.provs.filter(function(p){
+    if(parecido(nombre,p.nombre))return true;
+    return suppliers.some(function(s){return supIds(p).indexOf(s.id)>=0&&[s.name].concat(s.aliases||[]).some(function(a){return a&&parecido(nombre,a);});});
+  }).sort(function(a,b){return (b.activo?1:0)-(a.activo?1:0);});
+}
+function elegirDuplicado(nombre,lista){
+  return new Promise(function(res){
+    layer.innerHTML='<div class="sheet-bg"><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="dut"><h2 id="dut" class="title" style="font-size:20px">¿Ya existe “'+esc(nombre)+'”?</h2><span class="sub">Encontré '+(lista.length===1?'un proveedor parecido':'proveedores parecidos')+'. Si es el mismo, usalo para no tenerlo repetido.</span>'+
+    '<div class="list">'+lista.slice(0,4).map(function(p,i){return '<button type="button" class="li" data-du="'+i+'" style="padding:12px 14px"><span class="grow"><span class="name" style="font-size:15px">'+esc(p.nombre)+'</span><span class="sub" style="font-size:12px">'+prodsOf(p.id).length+' productos'+(p.activo?'':' · oculto')+'</span></span><span class="sub" style="font-weight:600;color:var(--g)">Usar este</span></button>';}).join('')+'</div>'+
+    '<button type="button" class="btn sec full" id="duo">No, es otro proveedor</button><button type="button" class="btn sec full" id="duc">Cancelar</button></div></div>';
+    function fin(v){layer.innerHTML='';res(v);}
+    layer.querySelectorAll('[data-du]').forEach(function(b){b.onclick=function(){fin(lista[+b.getAttribute('data-du')]);};});
+    document.getElementById('duo').onclick=function(){fin(null);};
+    document.getElementById('duc').onclick=function(){fin('cancel');};
+  });
 }
 function matchSupplier(name,list){
   var n=norm(name);if(n.length<3)return null;
