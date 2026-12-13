@@ -655,8 +655,7 @@ function cargaRapida(pid){ // pegar o dictar varios productos de una vez, uno po
     var r=await sb.from('despensy_productos').insert(filas);
     if(r.error){btn.disabled=false;return fail(r.error);}
     filas.forEach(function(f){S.prods.push(f);});layer.innerHTML='';toast(filas.length+(filas.length===1?' producto agregado':' productos agregados')+' a '+p.nombre);
-    var a=invAbiertos();a[pid]=1;try{localStorage.setItem('dsp-inv-open',JSON.stringify(a));}catch(er){}
-    var y=window.scrollY;viewInventario().then(function(){window.scrollTo(0,y);});
+    var y=window.scrollY,h=location.hash;(h.indexOf('#/conteo/')===0?viewConteo(h.split('/')[2]):viewInventario()).then(function(){window.scrollTo(0,y);});
   };
 }
 function buscarAgotado(){
@@ -694,9 +693,10 @@ function pedirSheet(pid,actual,alListo){ // hoja "¿Cuánto pedir?" para quien h
     if(await fijarPedir(pid,v,e.target.u.value.trim())){layer.innerHTML='';toast('Guardado en el pedido');if(alListo)alListo();}
   };
 }
+var INICIO='2026-12-13'; // el inventario arranca acá: los datos viejos del Excel no se muestran
 async function loadStock(){
   var r=await fetchAll(function(){return sb.from('despensy_stock').select('producto_id,cant,unidad,texto,fecha,actualizado_por_nombre,updated_at');});
-  S.stock={};r.forEach(function(x){S.stock[x.producto_id]=x;});
+  S.stock={};r.forEach(function(x){if(x.fecha>=INICIO)S.stock[x.producto_id]=x;});
   await loadAvisos();
   loadSugerencias().then(function(){var b=document.getElementById('sugb');if(b)b.outerHTML=sugBanner();conectarSug();}).catch(function(){});
 }
@@ -980,7 +980,7 @@ async function viewInventario(){
     if(q)ps=ps.filter(function(x){return norm(x.nombre).indexOf(norm(q))>=0||norm(p.nombre).indexOf(norm(q))>=0;});
     return '<div class="pv"><button type="button" class="pvh'+(abierto?' on':'')+'" data-acc="'+p.id+'" aria-expanded="'+abierto+'"><span class="badge" style="width:30px;height:30px;font-size:13px;border-radius:8px">'+esc(ini(p.nombre))+'</span><span style="flex:1;min-width:0;font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(p.nombre)+'</span><span class="sub" style="font-size:12px;white-space:nowrap">'+esc(e.t)+'</span><span class="dot '+e.c+'"></span><span class="chv">'+ICON.chev+'</span></button>'+
       (abierto?'<div class="pvb">'+(function(){var u=conteosOf(p.id).filter(function(c){return c.estado==='aprobado'&&c.aprobado_at&&c.origen==='app';}).sort(function(a,b){return b.aprobado_at.localeCompare(a.aprobado_at);})[0];return u&&daysSince(u.aprobado_at.slice(0,10))<=14?'<div class="sub" style="padding:8px 14px 0;font-size:12px">Último pedido: '+esc(hace(u.aprobado_at.slice(0,10)))+(u.aprobado_por_nombre?' por '+esc(u.aprobado_por_nombre):'')+'</div>':'';})()+(ps.length?ps.map(fila).join(''):'<div class="sub" style="padding:10px 14px;font-size:13px">Sin productos todavía.</div>')+
-      '<div class="row" style="padding:8px 12px 12px;gap:8px"><button type="button" class="btn sec sm" style="flex:1" data-cnt="'+p.id+'">Revisar '+esc(p.nombre)+'</button><button type="button" class="btn sec sm" data-addp="'+p.id+'">+ Producto</button><button type="button" class="btn sec sm" data-lista="'+p.id+'">Lista</button><button type="button" class="favb'+(p.favorito?' on':'')+'" data-favp="'+p.id+'" aria-pressed="'+!!p.favorito+'" aria-label="'+(p.favorito?'Quitar de favoritos':'Agregar a favoritos')+'">'+(p.favorito?ICON.starOn:ICON.star)+'</button></div></div>':'')+'</div>';
+      '</div>':'')+'</div>';
   }
   var cuerpo;
   if(q){
@@ -990,11 +990,11 @@ async function viewInventario(){
     var otrosOn=!!abiertos.__otros;
     var hFav='<div class="sec-h" style="margin:2px 2px 0"><h2 style="font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--g2);display:flex;align-items:center;gap:6px"><span style="color:#C98A0C;display:flex">'+ICON.starOn+'</span>Favoritos</h2></div>';
     var chips='<div class="qa">'+favX.map(function(x){var v=stockTxt(S.stock[x.id]);return '<button type="button" class="ch" data-set="'+x.id+'"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(cap(x.nombre))+'</span><b'+(v?'':' class="vacio"')+'>'+(v?esc(v):'—')+'</b></button>';}).join('')+'<button type="button" class="ch add" id="qaadd">'+ICON.plus+(favX.length?'':'Producto de acceso rápido')+'</button></div>';
-    cuerpo=hFav+chips+(favP.length?'<div class="pvl">'+favP.map(function(p){return prov1(p,!!abiertos[p.id]);}).join('')+'</div>':'<div class="sub" style="font-size:12px;margin:0 2px">Para fijar un proveedor acá, abrilo y tocá la estrella.</div>')+
+    cuerpo=hFav+chips+(favP.length?'<div class="pvl">'+favP.map(function(p){return prov1(p,false);}).join('')+'</div>':'<div class="sub" style="font-size:12px;margin:0 2px">Para fijar un proveedor acá, entrá a él y tocá la estrella.</div>')+
     '<div class="sec-h" style="margin:8px 2px 0"><h2 style="font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--g2)">Frecuentes</h2><span class="sub">'+frec.length+'</span></div>'+
-      (frec.length?'<div class="pvl">'+frec.map(function(p){return prov1(p,!!abiertos[p.id]);}).join('')+'</div>':'<div class="card empty">Todavía no hay proveedores frecuentes.</div>')+
+      (frec.length?'<div class="pvl">'+frec.map(function(p){return prov1(p,false);}).join('')+'</div>':'<div class="card empty">Todavía no hay proveedores frecuentes.</div>')+
       (otros.length?'<div class="pvl" style="margin-top:6px"><div class="pv"><button type="button" class="pvh'+(otrosOn?' on':'')+'" data-acc="__otros" aria-expanded="'+otrosOn+'"><span style="flex:1;font-size:15px;font-weight:600">Poco usados</span><span class="sub" style="font-size:12px">'+otros.length+'</span><span class="chv">'+ICON.chev+'</span></button></div>'+
-        (otrosOn?otros.map(function(p){return prov1(p,!!abiertos[p.id]);}).join(''):'')+'</div>':'')+
+        (otrosOn?otros.map(function(p){return prov1(p,false);}).join(''):'')+'</div>':'')+
       '<div class="leg"><span><i class="dot ok"></i>al día</span><span><i class="dot mid"></i>+30 días</span><span><i class="dot no"></i>sin revisar</span></div>'+
       '<div style="display:flex;justify-content:center;margin-top:4px"><a class="btn sec sm" href="#/editar/nuevo">'+ICON.plus+'Agregar proveedor</a></div>';
   }
@@ -1009,7 +1009,7 @@ async function viewInventario(){
     iq.oninput=function(){clearTimeout(qt);qt=setTimeout(function(){S.invQ=iq.value.trim();var pos=iq.selectionStart;viewInventario().then(function(){var n=document.getElementById('iq');if(n){n.focus();try{n.setSelectionRange(pos,pos);}catch(e){}}});},250);};
     document.getElementById('iqx').onclick=function(e){e.preventDefault();S.invBuscar=false;S.invQ='';viewInventario();};
   }
-  app.querySelectorAll('[data-acc]').forEach(function(b){b.onclick=function(){if(q)return;var k=b.getAttribute('data-acc'),a=invAbiertos();if(a[k])delete a[k];else a[k]=1;try{localStorage.setItem('dsp-inv-open',JSON.stringify(a));}catch(e){}var y=window.scrollY;viewInventario().then(function(){window.scrollTo(0,y);});};});
+  app.querySelectorAll('[data-acc]').forEach(function(b){b.onclick=function(){var k=b.getAttribute('data-acc');if(k!=='__otros'){b.disabled=true;return startConteo(k);}if(q)return;var a=invAbiertos();if(a[k])delete a[k];else a[k]=1;try{localStorage.setItem('dsp-inv-open',JSON.stringify(a));}catch(e){}var y=window.scrollY;viewInventario().then(function(){window.scrollTo(0,y);});};});
   app.querySelectorAll('[data-cnt]').forEach(function(b){b.onclick=function(){b.disabled=true;startConteo(b.getAttribute('data-cnt'));};});
   app.querySelectorAll('[data-addp]').forEach(function(b){b.onclick=function(){var pid=b.getAttribute('data-addp');editProducto(null,function(){var y=window.scrollY;viewInventario().then(function(){window.scrollTo(0,y);});},pid);};});
   app.querySelectorAll('[data-set]').forEach(function(b){b.onclick=function(){stockSheet(b.getAttribute('data-set'));};});
@@ -1109,7 +1109,7 @@ async function loadConteo(cid){
   return {c:c.data,items:it.data};
 }
 async function loadPrevios(pid,excludeId,fecha){ // último valor anotado de cada producto antes de este conteo
-  var prev=conteosOf(pid).filter(function(c){return c.id!==excludeId&&c.estado!=='borrador'&&c.fecha<=fecha;}).slice(0,6);
+  var prev=conteosOf(pid).filter(function(c){return c.id!==excludeId&&c.estado!=='borrador'&&c.fecha<=fecha&&c.fecha>=INICIO;}).slice(0,6);
   if(!prev.length)return {};
   var r=await sb.from('despensy_conteo_items').select('producto_id,conteo_id,hay_cant,hay_unidad,hay_texto,pedir_cant,pedir_unidad,pedir_texto,suficiente').in('conteo_id',prev.map(function(c){return c.id;}));
   if(r.error)throw r.error;
@@ -1146,7 +1146,7 @@ async function viewConteo(cid){
     '<div class="meta"><h3>'+esc(cap(x.nombre))+'</h3><span style="display:flex;align-items:center;gap:2px"><span class="sub" style="white-space:nowrap;font-size:12px">'+esc(x.unidad_compra||'')+'</span><button type="button" class="icon-btn" style="width:32px;height:32px;color:var(--ink3,#888)" data-edp="'+x.id+'" aria-label="Editar '+esc(x.nombre)+'">'+ICON.edit+'</button></span></div>'+
     ((it.hay_texto&&it.hay_cant==null)||(it.pedir_texto&&it.pedir_cant==null)?'<span class="sub" style="font-size:12px">Anotado: '+esc([it.hay_texto&&it.hay_cant==null?'hay '+it.hay_texto:'',it.pedir_texto&&it.pedir_cant==null?'pedir '+it.pedir_texto:''].filter(Boolean).join(' · '))+'</span>':'')+
     (function(){var st=S.stock&&S.stock[x.id],a=avisoDe(x.id);return (st&&stockTxt(st))||a?'<span class="sub" style="font-size:12px">'+(st&&stockTxt(st)?'Hay ahora: <b>'+esc(stockTxt(st))+'</b> ('+esc(hace(st.fecha))+')':'')+(a?' <span class="pill-u u-'+a.urgencia+'">se acabó</span>':'')+'</span>':'';})()+
-    '<span class="sub" style="font-size:12px">'+(pv?'Última vez ('+esc(fFecha(pv.fecha))+'): '+esc(pv.suficiente&&pv.pedir_cant==null&&!pv.pedir_texto?'suficiente':[valor(pv,'hay')?'hay '+valor(pv,'hay'):'',valor(pv,'pedir')?(/^sufi/i.test(valor(pv,'pedir'))?'suficiente':'pedir '+valor(pv,'pedir')):''].filter(Boolean).join(' · ')):'Sin conteos anteriores')+'</span>'+
+    '<span class="sub" style="font-size:12px">'+(pv?'Última vez ('+esc(fFecha(pv.fecha))+'): '+esc(pv.suficiente&&pv.pedir_cant==null&&!pv.pedir_texto?'suficiente':[valor(pv,'hay')?'hay '+valor(pv,'hay'):'',valor(pv,'pedir')?(/^sufi/i.test(valor(pv,'pedir'))?'suficiente':'pedir '+valor(pv,'pedir')):''].filter(Boolean).join(' · ')):'')+'</span>'+
     '<div class="boxes"><label class="box h'+(hayOn?' on':'')+'"><span class="k">Hay</span><span class="v"><input class="n" data-f="hay_cant" inputmode="decimal" aria-label="Cantidad que hay de '+esc(x.nombre)+'" placeholder="0" value="'+esc(fN(it.hay_cant))+'"><input class="u" data-f="hay_unidad" aria-label="Unidad" placeholder="'+esc(uh||'unid.')+'" value="'+esc(it.hay_unidad||'')+'"></span></label>'+
     '<label class="box p'+(pedOn?' on':'')+'"><span class="k">Pedir</span><span class="v"><input class="n" data-f="pedir_cant" inputmode="decimal" aria-label="Cantidad a pedir de '+esc(x.nombre)+'" placeholder="0" value="'+esc(fN(it.pedir_cant))+'"><input class="u" data-f="pedir_unidad" aria-label="Unidad" placeholder="'+esc(up||'unid.')+'" value="'+esc(it.pedir_unidad||'')+'"></span></label>'+
     '<button type="button" class="suf'+(it.suficiente?' on':'')+'" data-suf aria-pressed="'+(it.suficiente?'true':'false')+'">Suficiente</button></div></article>';
@@ -1155,9 +1155,9 @@ async function viewConteo(cid){
     return '<article class="item done" data-extra="'+it.id+'"><div class="meta"><h3>'+esc(it.nombre)+'</h3><span class="pill rev" style="height:22px">Extra</span></div><span class="sub" style="font-size:12px">Pedir '+esc(valor(it,'pedir')||'—')+'</span></article>';
   }
   var chips='<button type="button" class="chip" data-cat="__all">Todas '+list.length+'</button>'+cats.map(function(k){return '<button type="button" class="chip" data-cat="'+esc(k||'')+'">'+esc(catName(k))+' '+list.filter(function(x){return (x.categoria||null)===k;}).length+'</button>';}).join('');
-  app.innerHTML='<header class="top white"><div class="row"><a class="icon-btn" href="#/" aria-label="Volver">'+ICON.back+'</a><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:1px"><h1 class="title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Revisar · '+esc(p.nombre)+'</h1><span class="sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(fLarga(c.fecha))+' · '+esc(c.creado_por_nombre||'')+'</span></div><span style="display:flex;flex-direction:column;align-items:flex-end;gap:1px"><span id="cnt" style="font-size:14px;font-weight:600;color:var(--g);white-space:nowrap"></span><span class="saving" id="sv" aria-live="polite" style="min-width:0"></span></span><a class="icon-btn soft" href="#/buscar/'+cid+'" aria-label="Buscar o agregar producto">'+ICON.search+'</a></div>'+
+  app.innerHTML='<header class="top white"><div class="row"><a class="icon-btn" href="#/" aria-label="Volver">'+ICON.back+'</a><div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:1px"><h1 class="title" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Revisar · '+esc(p.nombre)+'</h1><span class="sub" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+esc(fLarga(c.fecha))+' · '+esc(c.creado_por_nombre||'')+'</span></div><button type="button" class="favb'+(p.favorito?' on':'')+'" id="cfav" aria-pressed="'+!!p.favorito+'" aria-label="'+(p.favorito?'Quitar de favoritos':'Agregar a favoritos')+'">'+(p.favorito?ICON.starOn:ICON.star)+'</button><span style="display:flex;flex-direction:column;align-items:flex-end;gap:1px"><span id="cnt" style="font-size:14px;font-weight:600;color:var(--g);white-space:nowrap"></span><span class="saving" id="sv" aria-live="polite" style="min-width:0"></span></span><a class="icon-btn soft" href="#/buscar/'+cid+'" aria-label="Buscar o agregar producto">'+ICON.search+'</a></div>'+
   '<div class="progress"><div id="pg"></div></div><div class="chips" id="chips">'+chips+'</div></header>'+
-  '<main class="main" style="padding-top:12px;gap:10px" id="cards">'+(editando?'<div class="notice">'+ICON.info+'<span>Este pedido ya se aprobó. Podés corregir lo que hay; cada cambio queda en el registro.</span></div>':'<div class="notice" style="border-style:solid">'+ICON.info+'<span>Anotá cuánto hay, cuánto pedir o las dos cosas. Se guarda solo: no hace falta revisar todo.</span></div>')+(list.length?'':'<div class="card empty">Este proveedor no tiene productos. <a href="#/editar/'+p.id+'">Agrega productos</a> o usa la lupa para un extra.</div>')+list.map(card).join('')+extras.map(extraCard).join('')+'<button type="button" class="btn soft full" id="addp">+ Agregar producto a '+esc(p.nombre)+'</button></main>'+
+  '<main class="main" style="padding-top:12px;gap:10px" id="cards">'+(editando?'<div class="notice">'+ICON.info+'<span>Este pedido ya se aprobó. Podés corregir lo que hay; cada cambio queda en el registro.</span></div>':'<div class="notice" style="border-style:solid">'+ICON.info+'<span>Anotá cuánto hay, cuánto pedir o las dos cosas. Se guarda solo: no hace falta revisar todo.</span></div>')+(list.length?'':'<div class="card empty">Este proveedor no tiene productos. <a href="#/editar/'+p.id+'">Agrega productos</a> o usa la lupa para un extra.</div>')+list.map(card).join('')+extras.map(extraCard).join('')+'<button type="button" class="btn soft full" id="addp">+ Agregar producto a '+esc(p.nombre)+'</button><button type="button" class="btn sec full" id="addl">Agregar varios (lista)</button></main>'+
   '<div class="bar"><button type="button" class="btn pri" style="flex:1" id="listo">Listo</button></div>';
   document.getElementById('listo').onclick=function(){
     var n=Object.keys(items).filter(function(k){return hasPedir(items[k]);}).length;
@@ -1208,6 +1208,8 @@ async function viewConteo(cid){
     progress();
   }
   var cards=document.getElementById('cards');
+  document.getElementById('addl').onclick=function(){cargaRapida(c.proveedor_id);};
+  document.getElementById('cfav').onclick=function(){var b=this;toggleFav('despensy_proveedores',p,function(){b.classList.toggle('on',!!p.favorito);b.innerHTML=p.favorito?ICON.starOn:ICON.star;b.setAttribute('aria-pressed',!!p.favorito);b.setAttribute('aria-label',p.favorito?'Quitar de favoritos':'Agregar a favoritos');});};
   document.getElementById('addp').onclick=function(){editProducto(null,function(x,otro){
     if(otro)return; // lo agregaron a otro proveedor: no sale en este conteo
     list.push(x);var tmp=document.createElement('div');tmp.innerHTML=card(x);var el=tmp.firstChild;
