@@ -559,9 +559,13 @@ async function loadBase(){
     fetchAll(function(){return sb.from('despensy_proveedores').select('*').order('nombre');}),
     fetchAll(function(){return sb.from('despensy_productos').select('*').order('orden');}),
     fetchAll(function(){return sb.from('despensy_conteos').select('id,proveedor_id,fecha,estado,origen,creado_por_nombre,aprobado_por_nombre,aprobado_at,updated_at,created_at').order('fecha',{ascending:false}).order('created_at',{ascending:false});}),
-    fetchAll(function(){return sb.from('invoices').select('supplier_id,invoice_date').gte('invoice_date',new Date(Date.now()-60*864e5).toISOString().slice(0,10));}).catch(function(){return [];})
+    fetchAll(function(){return sb.from('invoices').select('supplier_id,invoice_date').gte('invoice_date',new Date(Date.now()-60*864e5).toISOString().slice(0,10));}).catch(function(){return [];}),
+    sb.from('despensy_favoritos').select('tipo,ref_id').then(function(r){return r.error?[]:(r.data||[]);},function(){return [];})
   ]);
   S.provs=a[0];S.prods=a[1];S.conteos=a[2];
+  // favoritos personales: cada cuenta tiene los suyos
+  var fv={};(a[4]||[]).forEach(function(f){fv[f.tipo+':'+f.ref_id]=1;});
+  S.provs.forEach(function(p){p.favorito=!!fv['prov:'+p.id];});S.prods.forEach(function(x){x.favorito=!!fv['prod:'+x.id];});
   S.facturas={};(a[3]||[]).forEach(function(f){if(f.supplier_id&&f.invoice_date<=today()&&(!S.facturas[f.supplier_id]||f.invoice_date>S.facturas[f.supplier_id]))S.facturas[f.supplier_id]=f.invoice_date;});
 }
 async function contarPorPedir(){
@@ -988,7 +992,7 @@ async function viewInventario(){
     cuerpo=hits.length?'<div class="pvl">'+hits.map(function(p){return prov1(p,true);}).join('')+'</div>':'<div class="card empty">No encontré “'+esc(q)+'”.</div>';
   }else{
     var otrosOn=!!abiertos.__otros;
-    var hFav='<div class="sec-h" style="margin:2px 2px 0"><h2 style="font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--g2);display:flex;align-items:center;gap:6px"><span style="color:#C98A0C;display:flex">'+ICON.starOn+'</span>Favoritos</h2></div>';
+    var hFav='<div class="sec-h" style="margin:2px 2px 0"><h2 style="font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--g2);display:flex;align-items:center;gap:6px"><span style="color:#C98A0C;display:flex">'+ICON.starOn+'</span>Tus favoritos</h2></div>';
     var chips='<div class="qa">'+favX.map(function(x){var v=stockTxt(S.stock[x.id]);return '<button type="button" class="ch" data-set="'+x.id+'"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(cap(x.nombre))+'</span><b'+(v?'':' class="vacio"')+'>'+(v?esc(v):'—')+'</b></button>';}).join('')+'<button type="button" class="ch add" id="qaadd">'+ICON.plus+(favX.length?'':'Producto de acceso rápido')+'</button></div>';
     cuerpo=hFav+chips+(favP.length?'<div class="pvl">'+favP.map(function(p){return prov1(p,false);}).join('')+'</div>':'<div class="sub" style="font-size:12px;margin:0 2px">Para fijar un proveedor acá, entrá a él y tocá la estrella.</div>')+
     '<div class="sec-h" style="margin:8px 2px 0"><h2 style="font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--g2)">Frecuentes</h2><span class="sub">'+frec.length+'</span></div>'+
@@ -1021,11 +1025,12 @@ async function viewInventario(){
   pintarFotos(app);
   contarPorPedir();
 }
-async function toggleFav(tabla,obj,luego){ // favoritos compartidos por todo el restaurante
+async function toggleFav(tabla,obj,luego){ // favoritos personales (tabla despensy_favoritos, uno por cuenta)
   if(!obj)return;var nuevo=!obj.favorito;obj.favorito=nuevo;if(luego)luego();
-  var r=await sb.from(tabla).update({favorito:nuevo}).eq('id',obj.id);
+  var tipo=tabla==='despensy_productos'?'prod':'prov';
+  var r=nuevo?await sb.from('despensy_favoritos').insert({tipo:tipo,ref_id:obj.id}):await sb.from('despensy_favoritos').delete().eq('tipo',tipo).eq('ref_id',obj.id);
   if(r.error){obj.favorito=!nuevo;if(luego)luego();return fail(r.error);}
-  toast(nuevo?(tabla==='despensy_productos'?'Agregado a acceso rápido':'Agregado a favoritos'):'Quitado de favoritos');
+  toast(nuevo?(tabla==='despensy_productos'?'Agregado a tu acceso rápido':'Agregado a tus favoritos'):'Quitado de tus favoritos');
 }
 function refrescarFoto(id){var x=S.prods.filter(function(y){return y.id===id;})[0],el=app.querySelector('[data-p="'+id+'"] .th');if(!x||!el)return;el.className='th';el.style.backgroundImage='';if(x.foto_path){el.setAttribute('data-foto',x.foto_path);pintarFotos(el.parentNode);}else el.removeAttribute('data-foto');}
 var stockLogT={};
