@@ -140,6 +140,7 @@ label.check input{width:20px;height:20px;accent-color:var(--g)}
 .acc .chv{display:flex;transition:transform .2s}.acc.on .chv{transform:rotate(90deg)}
 .acc.on{border-bottom-left-radius:0;border-bottom-right-radius:0;border-bottom-color:transparent}
 .acc-body{border-top-left-radius:0!important;border-top-right-radius:0!important;margin-top:-1px}
+.btn.sug{background:#EEF4EC;color:#2F5A23;border:1px solid #CFE0C6;gap:8px}
 .btn.agotado{background:#FCEBEB;color:#8E2222;border:1px solid #F2C4C4;gap:8px}
 .btn.red{background:#A32D2D;color:#fff;border:none}
 .urgs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
@@ -688,6 +689,61 @@ async function loadStock(){
   var r=await fetchAll(function(){return sb.from('despensy_stock').select('producto_id,cant,unidad,texto,fecha,actualizado_por_nombre,updated_at');});
   S.stock={};r.forEach(function(x){S.stock[x.producto_id]=x;});
   await loadAvisos();
+  loadSugerencias().then(function(){var b=document.getElementById('sugb');if(b)b.outerHTML=sugBanner();conectarSug();}).catch(function(){});
+}
+/* ---------- sugerencias: productos que Ticksy leyó en facturas y no están en Despensy ---------- */
+async function loadSugerencias(){
+  var desde=new Date(Date.now()-180*864e5).toISOString().slice(0,10);
+  var r=await sb.from('invoice_items').select('description,unit,invoices!inner(supplier_id,invoice_date)').gte('invoices.invoice_date',desde).limit(2000);
+  if(r.error){S.sug=[];return;}
+  var d=await sb.from('despensy_sugerencias_descartadas').select('proveedor_id,nombre_norm');
+  var desc={};(d.data||[]).forEach(function(x){desc[x.proveedor_id+'|'+x.nombre_norm]=1;});
+  var porSup={};S.provs.forEach(function(p){if(p.supplier_id&&p.activo)porSup[p.supplier_id]=p;});
+  var vistos={},out=[];
+  (r.data||[]).forEach(function(it){
+    var inv=it.invoices||{},p=porSup[inv.supplier_id];if(!p)return;
+    var n=norm(it.description);if(n.length<3)return;
+    var k=p.id+'|'+n;if(desc[k])return;
+    if(vistos[k]){vistos[k].veces++;if(inv.invoice_date>vistos[k].ultima)vistos[k].ultima=inv.invoice_date;return;}
+    var ya=prodsOf(p.id).some(function(x){var m=norm(x.nombre);return m===n||(m.length>4&&n.indexOf(m)>=0)||(n.length>4&&m.indexOf(n)>=0);});
+    if(ya)return;
+    vistos[k]={prov:p.id,nombre:it.description.trim(),unidad:it.unit||'',n:n,veces:1,ultima:inv.invoice_date};out.push(vistos[k]);
+  });
+  out.sort(function(a,b){return b.veces-a.veces||a.nombre.localeCompare(b.nombre,'es');});
+  S.sug=out;
+}
+function sugBanner(){
+  var n=(S.sug||[]).length;
+  return n?'<button type="button" class="btn sug full" id="sugb">'+ICON.plus+n+(n===1?' producto nuevo':' productos nuevos')+' en facturas de Ticksy</button>':'<span id="sugb" hidden></span>';
+}
+function conectarSug(){var b=document.getElementById('sugb');if(b&&!b.hidden)b.onclick=sugSheet;}
+function sugSheet(){
+  var grupos={};(S.sug||[]).forEach(function(x){(grupos[x.prov]=grupos[x.prov]||[]).push(x);});
+  var pids=Object.keys(grupos).sort(function(a,b){return prov(a).nombre.localeCompare(prov(b).nombre,'es');});
+  layer.innerHTML='<div class="sheet-bg"><form class="sheet" id="sgf" role="dialog" aria-modal="true" aria-labelledby="sgt" style="max-height:90vh"><div style="display:flex;flex-direction:column;gap:2px"><h2 id="sgt" class="title" style="font-size:20px">Productos en facturas</h2><span class="sub">Ticksy los leyó en las facturas de los últimos 6 meses y no están en Despensy. Marcá los que querés agregar.</span></div>'+
+  '<div style="overflow:auto;max-height:56vh;display:flex;flex-direction:column;gap:10px">'+pids.map(function(pid){return '<div><div class="lbl" style="margin:0 2px 6px">'+esc(prov(pid).nombre)+'</div><div class="list">'+grupos[pid].map(function(x){var i=S.sug.indexOf(x);return '<label class="li" style="padding:9px 12px;gap:10px;cursor:pointer"><input type="checkbox" data-sg="'+i+'" checked style="width:20px;height:20px;accent-color:var(--g)"><span class="grow" style="min-width:0"><span class="name" style="font-size:14px">'+esc(cap(x.nombre))+'</span><span class="sub" style="font-size:12px">'+(x.unidad?esc(x.unidad)+' · ':'')+x.veces+(x.veces===1?' factura':' facturas')+', la última '+esc(hace(x.ultima))+'</span></span><button type="button" class="icon-btn" data-sgx="'+i+'" aria-label="Descartar '+esc(x.nombre)+'" style="width:32px;height:32px">'+ICON.x+'</button></label>';}).join('')+'</div></div>';}).join('')+'</div>'+
+  '<button type="submit" class="btn pri full" id="sgok">Agregar marcados</button><button type="button" class="btn sec full" id="sgc">Cerrar</button></form></div>';
+  layer.querySelector('.sheet-bg').onclick=function(e){if(e.target===this)layer.innerHTML='';};
+  document.getElementById('sgc').onclick=function(){layer.innerHTML='';};
+  function cuenta(){var n=layer.querySelectorAll('[data-sg]:checked').length;document.getElementById('sgok').textContent=n?'Agregar '+n+(n===1?' producto':' productos'):'Agregar marcados';}
+  layer.querySelectorAll('[data-sg]').forEach(function(c){c.onchange=cuenta;});cuenta();
+  layer.querySelectorAll('[data-sgx]').forEach(function(b){b.onclick=async function(e){
+    e.preventDefault();var x=S.sug[+b.getAttribute('data-sgx')];
+    var r=await sb.from('despensy_sugerencias_descartadas').upsert({proveedor_id:x.prov,nombre_norm:x.n},{onConflict:'restaurant_id,proveedor_id,nombre_norm'});
+    if(r.error)return fail(r.error);
+    S.sug=S.sug.filter(function(y){return y!==x;});if(!S.sug.length){layer.innerHTML='';viewInventario();return;}sugSheet();
+  };});
+  document.getElementById('sgf').onsubmit=async function(e){
+    e.preventDefault();
+    var sel=[].slice.call(layer.querySelectorAll('[data-sg]:checked')).map(function(c){return S.sug[+c.getAttribute('data-sg')];});
+    if(!sel.length)return toast('No marcaste ninguno');
+    var filas=sel.map(function(x,i){return {id:uid(),proveedor_id:x.prov,nombre:x.nombre.toUpperCase(),unidad_compra:x.unidad||null,orden:prodsOf(x.prov,true).length+i,activo:true};});
+    var btn=document.getElementById('sgok');btn.disabled=true;
+    var r=await sb.from('despensy_productos').insert(filas);
+    if(r.error){btn.disabled=false;return fail(r.error);}
+    filas.forEach(function(f){S.prods.push(f);});S.sug=S.sug.filter(function(y){return sel.indexOf(y)<0;});
+    layer.innerHTML='';toast(filas.length+(filas.length===1?' producto agregado':' productos agregados'));viewInventario();
+  };
 }
 function prov(id){return S.provs.filter(function(p){return p.id===id;})[0];}
 function prodsOf(pid,all){return S.prods.filter(function(x){return x.proveedor_id===pid&&(all||x.activo);});}
@@ -932,7 +988,7 @@ async function viewInventario(){
   }
   app.innerHTML='<header class="top" style="justify-content:space-between;padding-top:20px;gap:8px"><div style="display:flex;flex-direction:column;gap:2px;min-width:0"><span class="eyebrow">'+esc(S.me.restaurant_name||'')+'</span><h1 class="big-title">Inventario</h1></div><span style="display:flex;gap:8px;align-items:center"><button type="button" class="icon-btn lupa'+(buscando?' on':'')+'" id="lupa" aria-label="Buscar producto o proveedor">'+ICON.search+'</button><button type="button" class="avatar" id="acc" aria-label="Cuenta de '+esc(S.me.name)+'">'+esc(ini(S.me.name))+'</button></span></header>'+
   '<main class="main" style="gap:8px">'+(buscando?'<label class="search">'+ICON.search+'<input type="search" id="iq" placeholder="Buscar producto o proveedor" aria-label="Buscar producto o proveedor" autocomplete="off" value="'+esc(q)+'"><button type="button" class="icon-btn" id="iqx" aria-label="Cerrar búsqueda" style="width:32px;height:32px">'+ICON.x+'</button></label>':'')+
-  (q?'':'<button type="button" class="btn agotado full" id="agb">'+ICON.alert+'Avisar que se acabó algo</button>')+
+  (q?'':'<button type="button" class="btn agotado full" id="agb">'+ICON.alert+'Avisar que se acabó algo</button>'+sugBanner())+
   '<div id="secs" style="display:flex;flex-direction:column;gap:8px">'+cuerpo+'</div></main>'+nav('inv');
   document.getElementById('acc').onclick=accountSheet;
   document.getElementById('lupa').onclick=function(){if(buscando){S.invBuscar=false;S.invQ='';}else S.invBuscar=true;viewInventario().then(function(){var i=document.getElementById('iq');if(i)i.focus();});};
@@ -946,6 +1002,7 @@ async function viewInventario(){
   app.querySelectorAll('[data-addp]').forEach(function(b){b.onclick=function(){var pid=b.getAttribute('data-addp');editProducto(null,function(){var y=window.scrollY;viewInventario().then(function(){window.scrollTo(0,y);});},pid);};});
   app.querySelectorAll('[data-set]').forEach(function(b){b.onclick=function(){stockSheet(b.getAttribute('data-set'));};});
   var agb=document.getElementById('agb');if(agb)agb.onclick=buscarAgotado;
+  conectarSug();
   app.querySelectorAll('[data-lista]').forEach(function(b){b.onclick=function(){cargaRapida(b.getAttribute('data-lista'));};});
   pintarFotos(app);
   contarPorPedir();
