@@ -787,12 +787,31 @@ async function addLog(conteoId,accion){
 var cleanup=null;
 function go(h){if(location.hash===h)route();else location.hash=h;}
 window.addEventListener('hashchange',route);
+function avisoPlan(){ // a los administradores: el plan vence en 5 días o menos
+  var a=S.acc,old=document.getElementById('planbar');if(old)old.remove();
+  if(S.me.role!=='admin'||!a.visible||!(a.plan_status==='prueba'||a.plan_status==='activo')||a.dias==null||a.dias>5||a.dias<0)return;
+  try{if(sessionStorage.getItem('dsp-planbar')===String(a.ends_at))return;}catch(e){}
+  var wa=String(a.pay_whatsapp||'').replace(/\D/g,'');
+  var d=document.createElement('div');d.id='planbar';d.setAttribute('role','status');
+  d.style.cssText='position:sticky;top:0;z-index:30;background:#FBF1E1;color:#7a4a06;border-bottom:1px solid #EBC77A;padding:10px 14px;font-size:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap';
+  d.innerHTML='<span style="flex:1;min-width:180px"><b>'+(a.plan_status==='prueba'?'Tu prueba de Despensy':'Tu plan de Despensy')+'</b> termina '+(a.dias<=1?'en 24 horas o menos':'en '+a.dias+' días')+'. Renovalo para no perder el acceso.</span>'+
+    (wa?'<a class="btn pri sm" target="_blank" rel="noopener" href="https://wa.me/'+wa+'?text='+encodeURIComponent('Hola, quiero renovar Despensy para '+(S.me.restaurant_name||'mi restaurante')+'.')+'">Renovar</a>':'')+
+    '<button type="button" class="btn sec sm" id="pbx" aria-label="Cerrar aviso">Entendido</button>';
+  document.body.insertBefore(d,document.body.firstChild);
+  document.getElementById('pbx').onclick=function(){try{sessionStorage.setItem('dsp-planbar',String(a.ends_at));}catch(e){}d.remove();};
+}
 function viewBloqueo(){
   var wa=String(S.acc.pay_whatsapp||'').replace(/\D/g,''),bl=S.acc.bloqueada;
   app.innerHTML='<main class="main" style="padding-top:18vh;gap:14px;text-align:center;max-width:460px;margin:0 auto"><h1 class="title" style="font-size:24px">'+(bl?'Despensy está en pausa':'No tenés acceso a Despensy')+'</h1>'+
   '<p class="sub" style="font-size:15px">'+(bl?'El plan de Despensy de '+esc(S.me.restaurant_name||'tu restaurante')+' venció. Para seguir usándola, hay que renovarlo.':'Tu cuenta no tiene permiso para usar Despensy. Pedíselo al administrador de tu restaurante.')+'</p>'+
+ (bl&&S.acc.pay_instructions?'<p class="sub" style="font-size:14px;white-space:pre-line;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px">'+esc(S.acc.pay_instructions)+'</p>':'')+
   (bl&&wa?'<a class="btn pri full" href="https://wa.me/'+wa+'?text='+encodeURIComponent('Hola, quiero renovar Despensy para '+(S.me.restaurant_name||'mi restaurante')+'.')+'" target="_blank" rel="noopener">Escribir por WhatsApp</a>'+'<p class="sub">+'+esc(wa)+'</p>':'')+
+  (bl?'<button type="button" class="btn sec full" id="bqre">Ya renové, actualizar</button>':'')+
   '<button type="button" class="btn sec full" id="bqout">Cerrar sesión</button></main>';
+  var re=document.getElementById('bqre');if(re)re.onclick=async function(){re.disabled=true;re.textContent='Revisando…';
+    var r=await sb.rpc('api_app_entrar',{p_app:'despensy'});
+    if(!r.error&&r.data&&r.data.ok&&!r.data.bloqueada){toast('Listo, ya tenés acceso de nuevo.');boot();}
+    else{re.disabled=false;re.textContent='Ya renové, actualizar';toast('Todavía no vemos la renovación. Apenas se confirme, se activa.');}};
   document.getElementById('bqout').onclick=async function(){await sb.auth.signOut();S.me=null;viewLogin();};
 }
 async function route(){
@@ -848,6 +867,7 @@ async function boot(){
   if(S.acc.bloqueada||S.acc.nivel==='ninguno')return viewBloqueo();
   document.body.classList.toggle('rv',S.acc.nivel!=='todo');
   document.body.classList.toggle('np',!S.acc.puede_pedir);
+  avisoPlan();
   try{await loadBase();}catch(e){fail(e);}
   route();
 }
