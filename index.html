@@ -176,6 +176,9 @@ span.qv{display:inline-flex;align-items:center;justify-content:center}
 .stp{width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:#fff;font-size:18px;color:var(--g);flex:none}
 .qv{min-width:64px;height:36px;padding:0 8px;border-radius:10px;border:none;background:var(--gs);color:var(--g2);font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:15px;white-space:nowrap;flex:none}
 .qv.vacio{background:transparent;border:1px dashed var(--gb);color:var(--g);font-family:inherit;font-weight:600;font-size:13px}
+/* permisos del Back Office: "Revisar" no edita catálogo; sin "pedir" no marca pedidos */
+body.rv [data-edp],body.rv #addp,body.rv #addl,body.rv a[href^="#/editar/"],body.rv a[href="#/importar"],body.rv #banew,body.rv #sugb,body.rv [data-del],body.rv #fotob .row{display:none!important}
+body.np [data-ok],body.np [data-kt],body.np [data-avx]{display:none!important}
 </style>
 </head>
 <body>
@@ -784,11 +787,20 @@ async function addLog(conteoId,accion){
 var cleanup=null;
 function go(h){if(location.hash===h)route();else location.hash=h;}
 window.addEventListener('hashchange',route);
+function viewBloqueo(){
+  var wa=String(S.acc.pay_whatsapp||'').replace(/\D/g,''),bl=S.acc.bloqueada;
+  app.innerHTML='<main class="main" style="padding-top:18vh;gap:14px;text-align:center;max-width:460px;margin:0 auto"><h1 class="title" style="font-size:24px">'+(bl?'Despensy está en pausa':'No tenés acceso a Despensy')+'</h1>'+
+  '<p class="sub" style="font-size:15px">'+(bl?'El plan de Despensy de '+esc(S.me.restaurant_name||'tu restaurante')+' venció. Para seguir usándola, hay que renovarlo.':'Tu cuenta no tiene permiso para usar Despensy. Pedíselo al administrador de tu restaurante.')+'</p>'+
+  (bl&&wa?'<a class="btn pri full" href="https://wa.me/'+wa+'?text='+encodeURIComponent('Hola, quiero renovar Despensy para '+(S.me.restaurant_name||'mi restaurante')+'.')+'" target="_blank" rel="noopener">Escribir por WhatsApp</a>'+'<p class="sub">+'+esc(wa)+'</p>':'')+
+  '<button type="button" class="btn sec full" id="bqout">Cerrar sesión</button></main>';
+  document.getElementById('bqout').onclick=async function(){await sb.auth.signOut();S.me=null;viewLogin();};
+}
 async function route(){
   if(cleanup){try{cleanup();}catch(e){}cleanup=null;}
   layer.innerHTML='';
   if(!S.me)return;
   var h=(location.hash||'#/').slice(1).split('/').filter(Boolean);
+  if(S.acc&&S.acc.nivel!=='todo'&&(h[0]==='editar'||h[0]==='importar'))return go('#/');
   window.scrollTo(0,0);
   try{
     if(!h.length){S.stock=null;return viewInventario();}
@@ -830,6 +842,12 @@ async function boot(){
   if(me.error||!me.data||!me.data.ok){await sb.auth.signOut();return viewLogin('Tu cuenta no está asociada a un restaurante.');}
   if(me.data.active===false){await sb.auth.signOut();return viewLogin('Tu cuenta está desactivada. Habla con el administrador.');}
   S.me=me.data;
+  // acceso por app (Back Office de Divende): nivel, plan y último uso
+  S.acc={nivel:'todo',puede_pedir:true,bloqueada:false};
+  try{var ac=await sb.rpc('api_app_entrar',{p_app:'despensy'});if(!ac.error&&ac.data&&ac.data.ok)S.acc=Object.assign(S.acc,ac.data);}catch(e){}
+  if(S.acc.bloqueada||S.acc.nivel==='ninguno')return viewBloqueo();
+  document.body.classList.toggle('rv',S.acc.nivel!=='todo');
+  document.body.classList.toggle('np',!S.acc.puede_pedir);
   try{await loadBase();}catch(e){fail(e);}
   route();
 }
